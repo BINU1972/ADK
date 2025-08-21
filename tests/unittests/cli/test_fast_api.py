@@ -24,6 +24,8 @@ from typing import Any
 from unittest.mock import MagicMock
 from unittest.mock import patch
 
+from a2a.utils import AGENT_CARD_WELL_KNOWN_PATH
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from google.adk.agents.base_agent import BaseAgent
 from google.adk.agents.run_config import RunConfig
@@ -432,8 +434,7 @@ def test_app(
         memory_service_uri="",
         allow_origins=["*"],
         a2a=False,  # Disable A2A for most tests
-        host="127.0.0.1",
-        port=8000,
+        base_url="http://127.0.0.1:8000",
     )
 
     # Create a TestClient that doesn't start a real server
@@ -502,11 +503,37 @@ def temp_agents_dir_with_a2a():
 
     # Create agent.json file
     agent_card = {
+        "capabilities": {
+            "pushNotifications": True,
+            "streaming": True
+        },
+        "defaultInputModes": [
+            "text",
+            "text/plain"
+        ],
+        "defaultOutputModes": [
+            "text",
+            "text/plain"
+        ],
         "name": "test_a2a_agent",
         "description": "Test A2A agent",
         "version": "1.0.0",
         "author": "test",
-        "capabilities": ["text"],
+        "protocolVersion": "0.2.6",
+        "skills": [
+            {
+                "description": "Makes the tests pass",
+                "examples": [
+                    "Fix the tests."
+                ],
+                "id": "test_a2a_agent",
+                "name": "Test A2A agent",
+                "tags": [
+                    "testing"
+                ]
+            }
+        ],
+        "url": "",
     }
 
     with open(agent_dir / "agent.json", "w") as f:
@@ -580,19 +607,11 @@ def test_app_with_a2a(
       patch(
           "a2a.server.request_handlers.DefaultRequestHandler"
       ) as mock_handler,
-      patch("a2a.server.apps.A2AStarletteApplication") as mock_a2a_app,
   ):
     # Configure mocks
     mock_task_store.return_value = MagicMock()
     mock_executor.return_value = MagicMock()
     mock_handler.return_value = MagicMock()
-
-    # Mock A2AStarletteApplication
-    mock_app_instance = MagicMock()
-    mock_app_instance.routes.return_value = (
-        []
-    )  # Return empty routes for testing
-    mock_a2a_app.return_value = mock_app_instance
 
     # Change to temp directory
     original_cwd = os.getcwd()
@@ -607,8 +626,7 @@ def test_app_with_a2a(
           memory_service_uri="",
           allow_origins=["*"],
           a2a=True,
-          host="127.0.0.1",
-          port=8000,
+          base_url="http://127.0.0.1:8000",
       )
 
       client = TestClient(app)
@@ -879,9 +897,12 @@ def test_debug_trace(test_app):
 )
 def test_a2a_agent_discovery(test_app_with_a2a):
   """Test that A2A agents are properly discovered and configured."""
-  # This test mainly verifies that the A2A setup doesn't break the app
+  # This test verifies that the A2A setup doesn't break the app
+  # and that the well known card works
   response = test_app_with_a2a.get("/list-apps")
   assert response.status_code == 200
+  response2 = test_app_with_a2a.get(f"/a2a/test_a2a_agent{AGENT_CARD_WELL_KNOWN_PATH}")
+  assert response2.status_code == 200
   logger.info("A2A agent discovery test passed")
 
 
@@ -896,6 +917,101 @@ def test_a2a_disabled_by_default(test_app):
   assert response.status_code == 200
   logger.info("A2A disabled by default test passed")
 
+
+def test_runtime_config_contains_base_url(test_app):
+  """Test that ./assets/config/runtime-config.json contains the base_url passed to the FastAPI app."""
+  # The test_app fixture configures the FastAPI app with base_url="http://127.0.0.1:8000"
+  expected_base_url = "http://127.0.0.1:8000"
+
+  # Make a request to the runtime config endpoint
+  response = test_app.get("/dev-ui/assets/config/runtime-config.json")
+
+  # Verify the response
+  assert response.status_code == 200
+  data = response.json()
+
+  # Test that / redirects to /dev-ui/ 
+  response2 = test_app.get("/", follow_redirects=False)
+  assert response2.status_code == 307
+  assert response2.headers["location"] == "/dev-ui/"
+  # Verify the structure and content
+  assert isinstance(data, dict)
+  assert "backendUrl" in data
+  assert data["backendUrl"] == expected_base_url
+
+  logger.info(f"Runtime config test passed - base_url: {data['backendUrl']}")
+
+
+def test_runtime_config_with_custom_base_url(
+    mock_session_service,
+    mock_artifact_service,
+    mock_memory_service,
+    mock_agent_loader,
+    mock_eval_sets_manager,
+    mock_eval_set_results_manager,
+):
+  """Test that runtime-config.json contains a custom base_url when provided."""
+  custom_base_url = "https://example.com:9000/adk"
+
+  # Create a FastAPI app with a custom base_url
+  with (
+      patch("signal.signal", return_value=None),
+      patch(
+          "google.adk.cli.fast_api.InMemorySessionService",
+          return_value=mock_session_service,
+      ),
+      patch(
+          "google.adk.cli.fast_api.InMemoryArtifactService",
+          return_value=mock_artifact_service,
+      ),
+      patch(
+          "google.adk.cli.fast_api.InMemoryMemoryService",
+          return_value=mock_memory_service,
+      ),
+      patch(
+          "google.adk.cli.fast_api.AgentLoader",
+          return_value=mock_agent_loader,
+      ),
+      patch(
+          "google.adk.cli.fast_api.LocalEvalSetsManager",
+          return_value=mock_eval_sets_manager,
+      ),
+      patch(
+          "google.adk.cli.fast_api.LocalEvalSetResultsManager",
+          return_value=mock_eval_set_results_manager,
+      ),
+  ):
+    adk_app = get_fast_api_app(
+        agents_dir=".",
+        web=True,
+        session_service_uri="",
+        artifact_service_uri="",
+        memory_service_uri="",
+        allow_origins=["*"],
+        a2a=False,
+        base_url=custom_base_url,
+    )
+    app = FastAPI()
+    app.mount("/adk", adk_app)
+
+    client = TestClient(app)
+
+    # Make a request to the runtime config endpoint
+    response = client.get("/adk/dev-ui/assets/config/runtime-config.json")
+
+    # Test that /adk/ redirects to /adk/dev-ui/
+    response2 = client.get("/adk/", follow_redirects=False)
+    assert response2.status_code == 307
+    assert response2.headers["location"] == "/adk/dev-ui/"
+
+    # Verify the response contains the custom base_url
+    assert response.status_code == 200
+    data = response.json()
+    assert isinstance(data, dict)
+    assert "backendUrl" in data
+    assert data["backendUrl"] == custom_base_url
+
+    logger.info(f"Custom runtime config test passed - base_url: {data['backendUrl']}")
 
 if __name__ == "__main__":
   pytest.main(["-xvs", __file__])
