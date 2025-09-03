@@ -130,7 +130,7 @@ class TestToA2A:
     mock_card_builder_class.return_value = mock_card_builder
 
     # Act
-    result = to_a2a(self.mock_agent, host="example.com", port=9000)
+    result = to_a2a(self.mock_agent, base_url="http://example.com:9000/")
 
     # Assert
     assert result == mock_app
@@ -507,7 +507,7 @@ class TestToA2A:
     mock_card_builder_class.return_value = mock_card_builder
 
     # Act
-    result = to_a2a(self.mock_agent, port=0)
+    result = to_a2a(self.mock_agent, base_url="http://localhost:0/")
 
     # Assert
     assert result == mock_app
@@ -542,7 +542,7 @@ class TestToA2A:
     mock_card_builder_class.return_value = mock_card_builder
 
     # Act
-    result = to_a2a(self.mock_agent, host="")
+    result = to_a2a(self.mock_agent, base_url="http://:8000/")
 
     # Assert
     assert result == mock_app
@@ -577,7 +577,7 @@ class TestToA2A:
     mock_card_builder_class.return_value = mock_card_builder
 
     # Act
-    result = to_a2a(self.mock_agent, port=-1)
+    result = to_a2a(self.mock_agent, base_url="http://localhost:-1/")
 
     # Assert
     assert result == mock_app
@@ -612,7 +612,7 @@ class TestToA2A:
     mock_card_builder_class.return_value = mock_card_builder
 
     # Act
-    result = to_a2a(self.mock_agent, port=65535)
+    result = to_a2a(self.mock_agent, base_url="http://localhost:65535/")
 
     # Assert
     assert result == mock_app
@@ -647,7 +647,9 @@ class TestToA2A:
     mock_card_builder_class.return_value = mock_card_builder
 
     # Act
-    result = to_a2a(self.mock_agent, host="test-host.example.com")
+    result = to_a2a(
+        self.mock_agent, base_url="http://test-host.example.com:8000/"
+    )
 
     # Assert
     assert result == mock_app
@@ -682,7 +684,7 @@ class TestToA2A:
     mock_card_builder_class.return_value = mock_card_builder
 
     # Act
-    result = to_a2a(self.mock_agent, host="192.168.1.1")
+    result = to_a2a(self.mock_agent, base_url="http://192.168.1.1:8000/")
 
     # Assert
     assert result == mock_app
