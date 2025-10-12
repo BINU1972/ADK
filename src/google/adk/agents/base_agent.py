@@ -45,6 +45,7 @@ from ..utils.context_utils import Aclosing
 from ..utils.feature_decorator import experimental
 from .base_agent_config import BaseAgentConfig
 from .callback_context import CallbackContext
+from .callback_pipeline import CallbackPipeline
 from .callback_pipeline import normalize_callbacks
 
 if TYPE_CHECKING:
@@ -429,14 +430,10 @@ class BaseAgent(BaseModel):
     # callbacks.
     callbacks = normalize_callbacks(self.before_agent_callback)
     if not before_agent_callback_content and callbacks:
-      for callback in callbacks:
-        before_agent_callback_content = callback(
-            callback_context=callback_context
-        )
-        if inspect.isawaitable(before_agent_callback_content):
-          before_agent_callback_content = await before_agent_callback_content
-        if before_agent_callback_content:
-          break
+      pipeline = CallbackPipeline(callbacks)
+      before_agent_callback_content = await pipeline.execute(
+          callback_context=callback_context
+      )
 
     # Process the override content if exists, and further process the state
     # change if exists.
@@ -487,14 +484,10 @@ class BaseAgent(BaseModel):
     # callbacks.
     callbacks = normalize_callbacks(self.after_agent_callback)
     if not after_agent_callback_content and callbacks:
-      for callback in callbacks:
-        after_agent_callback_content = callback(
-            callback_context=callback_context
-        )
-        if inspect.isawaitable(after_agent_callback_content):
-          after_agent_callback_content = await after_agent_callback_content
-        if after_agent_callback_content:
-          break
+      pipeline = CallbackPipeline(callbacks)
+      after_agent_callback_content = await pipeline.execute(
+          callback_context=callback_context
+      )
 
     # Process the override content if exists, and further process the state
     # change if exists.

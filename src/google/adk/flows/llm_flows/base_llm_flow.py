@@ -32,6 +32,7 @@ from . import _output_schema_processor
 from . import functions
 from ...agents.base_agent import BaseAgent
 from ...agents.callback_context import CallbackContext
+from ...agents.callback_pipeline import CallbackPipeline
 from ...agents.callback_pipeline import normalize_callbacks
 from ...agents.invocation_context import InvocationContext
 from ...agents.live_request_queue import LiveRequestQueue
@@ -833,14 +834,12 @@ class BaseLlmFlow(ABC):
     callbacks = normalize_callbacks(agent.before_model_callback)
     if not callbacks:
       return
-    for callback in callbacks:
-      callback_response = callback(
-          callback_context=callback_context, llm_request=llm_request
-      )
-      if inspect.isawaitable(callback_response):
-        callback_response = await callback_response
-      if callback_response:
-        return callback_response
+    pipeline = CallbackPipeline(callbacks)
+    callback_response = await pipeline.execute(
+        callback_context=callback_context, llm_request=llm_request
+    )
+    if callback_response:
+      return callback_response
 
   async def _handle_after_model_callback(
       self,
@@ -891,14 +890,12 @@ class BaseLlmFlow(ABC):
     callbacks = normalize_callbacks(agent.after_model_callback)
     if not callbacks:
       return await _maybe_add_grounding_metadata()
-    for callback in callbacks:
-      callback_response = callback(
-          callback_context=callback_context, llm_response=llm_response
-      )
-      if inspect.isawaitable(callback_response):
-        callback_response = await callback_response
-      if callback_response:
-        return await _maybe_add_grounding_metadata(callback_response)
+    pipeline = CallbackPipeline(callbacks)
+    callback_response = await pipeline.execute(
+        callback_context=callback_context, llm_response=llm_response
+    )
+    if callback_response:
+      return await _maybe_add_grounding_metadata(callback_response)
     return await _maybe_add_grounding_metadata()
 
   def _finalize_model_response_event(
