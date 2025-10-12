@@ -238,10 +238,7 @@ class CallbackExecutor:
       ... )
     """
     # Step 1: Execute plugin callback (priority)
-    result = plugin_callback(*args, **kwargs)
-    if inspect.isawaitable(result):
-      result = await result
-
+    result = await CallbackPipeline([plugin_callback]).execute(*args, **kwargs)
     if result is not None:
       return result
 

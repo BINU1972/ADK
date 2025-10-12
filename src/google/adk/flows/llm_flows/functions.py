@@ -31,6 +31,7 @@ import uuid
 from google.genai import types
 
 from ...agents.active_streaming_tool import ActiveStreamingTool
+from ...agents.callback_pipeline import normalize_callbacks
 from ...agents.invocation_context import InvocationContext
 from ...auth.auth_tool import AuthToolArguments
 from ...events.event import Event
@@ -351,7 +352,7 @@ async def _execute_single_function_call_async(
     # Step 2: If no overrides are provided from the plugins, further run the
     # canonical callback.
     if function_response is None:
-      for callback in agent.canonical_before_tool_callbacks:
+      for callback in normalize_callbacks(agent.before_tool_callback):
         function_response = callback(
             tool=tool, args=function_args, tool_context=tool_context
         )
@@ -392,7 +393,7 @@ async def _execute_single_function_call_async(
     # Step 5: If no overrides are provided from the plugins, further run the
     # canonical after_tool_callbacks.
     if altered_function_response is None:
-      for callback in agent.canonical_after_tool_callbacks:
+      for callback in normalize_callbacks(agent.after_tool_callback):
         altered_function_response = callback(
             tool=tool,
             args=function_args,
@@ -524,7 +525,7 @@ async def _execute_single_function_call_live(
 
     # Handle before_tool_callbacks - iterate through the canonical callback
     # list
-    for callback in agent.canonical_before_tool_callbacks:
+    for callback in normalize_callbacks(agent.before_tool_callback):
       function_response = callback(
           tool=tool, args=function_args, tool_context=tool_context
       )
@@ -545,7 +546,7 @@ async def _execute_single_function_call_live(
 
     # Calls after_tool_callback if it exists.
     altered_function_response = None
-    for callback in agent.canonical_after_tool_callbacks:
+    for callback in normalize_callbacks(agent.after_tool_callback):
       altered_function_response = callback(
           tool=tool,
           args=function_args,

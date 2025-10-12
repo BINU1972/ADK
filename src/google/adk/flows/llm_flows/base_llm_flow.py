@@ -32,6 +32,7 @@ from . import _output_schema_processor
 from . import functions
 from ...agents.base_agent import BaseAgent
 from ...agents.callback_context import CallbackContext
+from ...agents.callback_pipeline import normalize_callbacks
 from ...agents.invocation_context import InvocationContext
 from ...agents.live_request_queue import LiveRequestQueue
 from ...agents.readonly_context import ReadonlyContext
@@ -829,9 +830,10 @@ class BaseLlmFlow(ABC):
 
     # If no overrides are provided from the plugins, further run the canonical
     # callbacks.
-    if not agent.canonical_before_model_callbacks:
+    callbacks = normalize_callbacks(agent.before_model_callback)
+    if not callbacks:
       return
-    for callback in agent.canonical_before_model_callbacks:
+    for callback in callbacks:
       callback_response = callback(
           callback_context=callback_context, llm_request=llm_request
       )
@@ -886,9 +888,10 @@ class BaseLlmFlow(ABC):
 
     # If no overrides are provided from the plugins, further run the canonical
     # callbacks.
-    if not agent.canonical_after_model_callbacks:
+    callbacks = normalize_callbacks(agent.after_model_callback)
+    if not callbacks:
       return await _maybe_add_grounding_metadata()
-    for callback in agent.canonical_after_model_callbacks:
+    for callback in callbacks:
       callback_response = callback(
           callback_context=callback_context, llm_response=llm_response
       )
