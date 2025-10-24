@@ -139,12 +139,12 @@ class CallbackPipeline(Generic[TOutput]):
 
   @property
   def callbacks(self) -> list[Callable]:
-    """Returns the list of callbacks in the pipeline.
+    """Returns a copy of the list of callbacks in the pipeline.
 
     Returns:
       List of callback functions.
     """
-    return self._callbacks
+    return self._callbacks.copy()
 
 
 def normalize_callbacks(
