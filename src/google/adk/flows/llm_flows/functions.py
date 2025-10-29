@@ -354,11 +354,10 @@ async def _execute_single_function_call_async(
     # canonical callback.
     if function_response is None:
       callbacks = normalize_callbacks(agent.before_tool_callback)
-      if callbacks:
-        pipeline = CallbackPipeline(callbacks)
-        function_response = await pipeline.execute(
-            tool=tool, args=function_args, tool_context=tool_context
-        )
+      pipeline = CallbackPipeline(callbacks)
+      function_response = await pipeline.execute(
+          tool=tool, args=function_args, tool_context=tool_context
+      )
 
     # Step 3: Otherwise, proceed calling the tool normally.
     if function_response is None:
@@ -393,14 +392,13 @@ async def _execute_single_function_call_async(
     # canonical after_tool_callbacks.
     if altered_function_response is None:
       callbacks = normalize_callbacks(agent.after_tool_callback)
-      if callbacks:
-        pipeline = CallbackPipeline(callbacks)
-        altered_function_response = await pipeline.execute(
-            tool=tool,
-            args=function_args,
-            tool_context=tool_context,
-            tool_response=function_response,
-        )
+      pipeline = CallbackPipeline(callbacks)
+      altered_function_response = await pipeline.execute(
+          tool=tool,
+          args=function_args,
+          tool_context=tool_context,
+          tool_response=function_response,
+      )
 
     # Step 6: If alternative response exists from after_tool_callback, use it
     # instead of the original function response.
@@ -523,11 +521,10 @@ async def _execute_single_function_call_live(
     # Handle before_tool_callbacks - iterate through the canonical callback
     # list
     callbacks = normalize_callbacks(agent.before_tool_callback)
-    if callbacks:
-      pipeline = CallbackPipeline(callbacks)
-      function_response = await pipeline.execute(
-          tool=tool, args=function_args, tool_context=tool_context
-      )
+    pipeline = CallbackPipeline(callbacks)
+    function_response = await pipeline.execute(
+        tool=tool, args=function_args, tool_context=tool_context
+    )
 
     if function_response is None:
       function_response = await _process_function_live_helper(
@@ -542,14 +539,13 @@ async def _execute_single_function_call_live(
     # Calls after_tool_callback if it exists.
     altered_function_response = None
     callbacks = normalize_callbacks(agent.after_tool_callback)
-    if callbacks:
-      pipeline = CallbackPipeline(callbacks)
-      altered_function_response = await pipeline.execute(
-          tool=tool,
-          args=function_args,
-          tool_context=tool_context,
-          tool_response=function_response,
-      )
+    pipeline = CallbackPipeline(callbacks)
+    altered_function_response = await pipeline.execute(
+        tool=tool,
+        args=function_args,
+        tool_context=tool_context,
+        tool_response=function_response,
+    )
 
     if altered_function_response is not None:
       function_response = altered_function_response

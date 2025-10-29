@@ -832,8 +832,6 @@ class BaseLlmFlow(ABC):
     # If no overrides are provided from the plugins, further run the canonical
     # callbacks.
     callbacks = normalize_callbacks(agent.before_model_callback)
-    if not callbacks:
-      return
     pipeline = CallbackPipeline(callbacks)
     callback_response = await pipeline.execute(
         callback_context=callback_context, llm_request=llm_request
@@ -888,8 +886,6 @@ class BaseLlmFlow(ABC):
     # If no overrides are provided from the plugins, further run the canonical
     # callbacks.
     callbacks = normalize_callbacks(agent.after_model_callback)
-    if not callbacks:
-      return await _maybe_add_grounding_metadata()
     pipeline = CallbackPipeline(callbacks)
     callback_response = await pipeline.execute(
         callback_context=callback_context, llm_response=llm_response
