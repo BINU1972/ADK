@@ -134,7 +134,7 @@ class CallbackPipeline(Generic[TOutput]):
     Returns:
       True if the pipeline has callbacks, False otherwise.
     """
-    return len(self._callbacks) > 0
+    return bool(self._callbacks)
 
   @property
   def callbacks(self) -> list[Callable]:
