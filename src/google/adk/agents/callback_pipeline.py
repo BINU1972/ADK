@@ -20,7 +20,6 @@ eliminating code duplication and improving maintainability.
 Key components:
 - CallbackPipeline: Generic pipeline executor for callbacks
 - normalize_callbacks: Helper to standardize callback inputs
-- CallbackExecutor: Integrates plugin and agent callbacks
 
 Example:
   >>> # Normalize callbacks

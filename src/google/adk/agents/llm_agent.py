@@ -38,6 +38,7 @@ from pydantic import model_validator
 from typing_extensions import override
 from typing_extensions import TypeAlias
 
+from .callback_pipeline import normalize_callbacks
 from ..code_executors.base_code_executor import BaseCodeExecutor
 from ..events.event import Event
 from ..flows.llm_flows.auto_flow import AutoFlow
