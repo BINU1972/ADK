@@ -297,17 +297,16 @@ async def _execute_single_function_call_async(
     if error_response is not None:
       return error_response
 
-    for callback in agent.canonical_on_tool_error_callbacks:
-      error_response = callback(
-          tool=tool,
-          args=tool_args,
-          tool_context=tool_context,
-          error=error,
-      )
-      if inspect.isawaitable(error_response):
-        error_response = await error_response
-      if error_response is not None:
-        return error_response
+    callbacks = normalize_callbacks(agent.on_tool_error_callback)
+    pipeline = CallbackPipeline(callbacks)
+    error_response = await pipeline.execute(
+        tool=tool,
+        args=tool_args,
+        tool_context=tool_context,
+        error=error,
+    )
+    if error_response is not None:
+      return error_response
 
     return None
 
