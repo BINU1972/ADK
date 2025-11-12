@@ -16,7 +16,7 @@
 import random
 
 from google.adk.agents.llm_agent import Agent
-from google.adk.models.gemma_llm import Gemma
+from google.adk.models.gemma_llm import Gemma3GeminiAPI
 from google.genai.types import GenerateContentConfig
 
 
@@ -61,7 +61,7 @@ async def check_prime(nums: list[int]) -> str:
 
 
 root_agent = Agent(
-    model=Gemma(model="gemma-3-27b-it"),
+    model=Gemma3GeminiAPI(model="gemma-3-27b-it"),
     name="data_processing_agent",
     description=(
         "hello world agent that can roll many-sided dice and check if numbers"
