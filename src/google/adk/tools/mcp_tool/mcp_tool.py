@@ -81,6 +81,8 @@ class McpTool(BaseAuthenticatedTool):
           or a callable that takes the function's arguments and returns a
           boolean. If the callable returns True, the tool will require
           confirmation from the user.
+        header_provider: A callable that takes a ReadonlyContext and returns a
+          dictionary of headers to be used for the MCP session.
 
     Raises:
         ValueError: If mcp_tool or mcp_session_manager is None.
