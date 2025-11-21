@@ -140,31 +140,6 @@ def _is_builtin_primitive_or_compound(
   return annotation in _py_builtin_type_to_schema_type.keys()
 
 
-def _raise_for_any_of_if_mldev(schema: types.Schema):
-  if schema.any_of:
-    raise ValueError(
-        'AnyOf is not supported in function declaration schema for Google AI.'
-    )
-
-
-def _update_for_default_if_mldev(schema: types.Schema):
-  if schema.default is not None:
-    # TODO(kech): Remove this workaround once mldev supports default value.
-    schema.default = None
-    logger.warning(
-        'Default value is not supported in function declaration schema for'
-        ' Google AI.'
-    )
-
-
-def _raise_if_schema_unsupported(
-    variant: GoogleLLMVariant, schema: types.Schema
-):
-  if variant == GoogleLLMVariant.GEMINI_API:
-    _raise_for_any_of_if_mldev(schema)
-    # _update_for_default_if_mldev(schema) # No need of this since GEMINI now supports default value
-
-
 def _is_default_value_compatible(
     default_value: Any, annotation: inspect.Parameter.annotation
 ) -> bool:
@@ -230,7 +205,6 @@ def _parse_schema_from_parameter(
         raise ValueError(default_value_error_msg)
       schema.default = param.default
     schema.type = _py_builtin_type_to_schema_type[param.annotation]
-    _raise_if_schema_unsupported(variant, schema)
     return schema
   if isinstance(param.annotation, type) and issubclass(param.annotation, Enum):
     schema.type = types.Type.STRING
@@ -244,7 +218,6 @@ def _parse_schema_from_parameter(
       if default_value not in schema.enum:
         raise ValueError(default_value_error_msg)
       schema.default = default_value
-    _raise_if_schema_unsupported(variant, schema)
     return schema
   if (
       get_origin(param.annotation) is Union
@@ -285,7 +258,6 @@ def _parse_schema_from_parameter(
       if not _is_default_value_compatible(param.default, param.annotation):
         raise ValueError(default_value_error_msg)
       schema.default = param.default
-    _raise_if_schema_unsupported(variant, schema)
     return schema
   if isinstance(param.annotation, _GenericAlias) or isinstance(
       param.annotation, typing_types.GenericAlias
@@ -298,7 +270,6 @@ def _parse_schema_from_parameter(
         if not _is_default_value_compatible(param.default, param.annotation):
           raise ValueError(default_value_error_msg)
         schema.default = param.default
-      _raise_if_schema_unsupported(variant, schema)
       return schema
     if origin is Literal:
       if not all(isinstance(arg, str) for arg in args):
@@ -311,7 +282,6 @@ def _parse_schema_from_parameter(
         if not _is_default_value_compatible(param.default, param.annotation):
           raise ValueError(default_value_error_msg)
         schema.default = param.default
-      _raise_if_schema_unsupported(variant, schema)
       return schema
     if origin is list:
       schema.type = types.Type.ARRAY
@@ -328,7 +298,6 @@ def _parse_schema_from_parameter(
         if not _is_default_value_compatible(param.default, param.annotation):
           raise ValueError(default_value_error_msg)
         schema.default = param.default
-      _raise_if_schema_unsupported(variant, schema)
       return schema
     if origin is Union:
       schema.any_of = []
@@ -374,7 +343,6 @@ def _parse_schema_from_parameter(
         if not _is_default_value_compatible(param.default, param.annotation):
           raise ValueError(default_value_error_msg)
         schema.default = param.default
-      _raise_if_schema_unsupported(variant, schema)
       return schema
       # all other generic alias will be invoked in raise branch
   if (
@@ -399,7 +367,6 @@ def _parse_schema_from_parameter(
           ),
           func_name,
       )
-    _raise_if_schema_unsupported(variant, schema)
     return schema
   if inspect.isclass(param.annotation) and issubclass(
       param.annotation, ToolContext
@@ -413,7 +380,6 @@ def _parse_schema_from_parameter(
     # null is not a valid type in schema, use object instead.
     schema.type = types.Type.OBJECT
     schema.nullable = True
-    _raise_if_schema_unsupported(variant, schema)
     return schema
   raise ValueError(
       f'Failed to parse the parameter {param} of function {func_name} for'
