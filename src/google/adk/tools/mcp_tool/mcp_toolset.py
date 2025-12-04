@@ -38,14 +38,14 @@ from ..base_toolset import BaseToolset
 from ..base_toolset import ToolPredicate
 from ..tool_configs import BaseToolConfig
 from ..tool_configs import ToolArgsConfig
+from ._internal import sanitize_header_value
+from ._internal import validate_header_name
+from ._internal import validate_header_value
 from .mcp_session_manager import MCPSessionManager
 from .mcp_session_manager import retry_on_errors
 from .mcp_session_manager import SseConnectionParams
 from .mcp_session_manager import StdioConnectionParams
 from .mcp_session_manager import StreamableHTTPConnectionParams
-from ._internal import sanitize_header_value
-from ._internal import validate_header_name
-from ._internal import validate_header_value
 from .mcp_tool import MCPTool
 from .types import HeaderProvider
 
