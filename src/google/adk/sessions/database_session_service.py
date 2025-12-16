@@ -16,36 +16,19 @@ from __future__ import annotations
 import asyncio
 import copy
 from datetime import datetime
-from datetime import timezone
-import json
 import logging
 from typing import Any
 from typing import Optional
-import uuid
 
 from sqlalchemy import delete
-from sqlalchemy import Dialect
 from sqlalchemy import event
-from sqlalchemy import ForeignKeyConstraint
-from sqlalchemy import func
-from sqlalchemy import inspect
 from sqlalchemy import select
-from sqlalchemy import Text
-from sqlalchemy.dialects import mysql
-from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import ArgumentError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.ext.asyncio import AsyncSession as DatabaseSessionFactory
 from sqlalchemy.ext.asyncio import create_async_engine
-from sqlalchemy.ext.mutable import MutableDict
-from sqlalchemy.orm import DeclarativeBase
-from sqlalchemy.orm import Mapped
-from sqlalchemy.orm import mapped_column
-from sqlalchemy.orm import relationship
-from sqlalchemy.types import DateTime
-from sqlalchemy.types import String
-from sqlalchemy.types import TypeDecorator
+from sqlalchemy.schema import MetaData
 from typing_extensions import override
 from tzlocal import get_localzone
 
@@ -55,244 +38,35 @@ from ..events.event import Event
 from .base_session_service import BaseSessionService
 from .base_session_service import GetSessionConfig
 from .base_session_service import ListSessionsResponse
-from .migration import _schema_check
+from .schemas.v0 import Base as BaseV0
+from .schemas.v0 import StorageAppState as StorageAppStateV0
+from .schemas.v0 import StorageEvent as StorageEventV0
+from .schemas.v0 import StorageSession as StorageSessionV0
+from .schemas.v0 import StorageUserState as StorageUserStateV0
 from .session import Session
 from .state import State
 
 logger = logging.getLogger("google_adk." + __name__)
 
-DEFAULT_MAX_KEY_LENGTH = 128
-DEFAULT_MAX_VARCHAR_LENGTH = 256
 
-
-class DynamicJSON(TypeDecorator):
-  """A JSON-like type that uses JSONB on PostgreSQL and TEXT with JSON serialization for other databases."""
-
-  impl = Text  # Default implementation is TEXT
-
-  def load_dialect_impl(self, dialect: Dialect):
-    if dialect.name == "postgresql":
-      return dialect.type_descriptor(postgresql.JSONB)
-    if dialect.name == "mysql":
-      # Use LONGTEXT for MySQL to address the data too long issue
-      return dialect.type_descriptor(mysql.LONGTEXT)
-    return dialect.type_descriptor(Text)  # Default to Text for other dialects
-
-  def process_bind_param(self, value, dialect: Dialect):
-    if value is not None:
-      if dialect.name == "postgresql":
-        return value  # JSONB handles dict directly
-      return json.dumps(value)  # Serialize to JSON string for TEXT
-    return value
-
-  def process_result_value(self, value, dialect: Dialect):
-    if value is not None:
-      if dialect.name == "postgresql":
-        return value  # JSONB returns dict directly
-      else:
-        return json.loads(value)  # Deserialize from JSON string for TEXT
-    return value
-
-
-class PreciseTimestamp(TypeDecorator):
-  """Represents a timestamp precise to the microsecond."""
-
-  impl = DateTime
-  cache_ok = True
-
-  def load_dialect_impl(self, dialect):
-    if dialect.name == "mysql":
-      return dialect.type_descriptor(mysql.DATETIME(fsp=6))
-    return self.impl
-
-
-class Base(DeclarativeBase):
-  """Base class for database tables."""
-
-  pass
-
-
-class StorageMetadata(Base):
-  """Represents internal metadata stored in the database."""
-
-  __tablename__ = "adk_internal_metadata"
-  key: Mapped[str] = mapped_column(
-      String(DEFAULT_MAX_KEY_LENGTH), primary_key=True
-  )
-  value: Mapped[str] = mapped_column(String(DEFAULT_MAX_VARCHAR_LENGTH))
-
-
-class StorageSession(Base):
-  """Represents a session stored in the database."""
-
-  __tablename__ = "sessions"
-
-  app_name: Mapped[str] = mapped_column(
-      String(DEFAULT_MAX_KEY_LENGTH), primary_key=True
-  )
-  user_id: Mapped[str] = mapped_column(
-      String(DEFAULT_MAX_KEY_LENGTH), primary_key=True
-  )
-  id: Mapped[str] = mapped_column(
-      String(DEFAULT_MAX_KEY_LENGTH),
-      primary_key=True,
-      default=lambda: str(uuid.uuid4()),
-  )
-
-  state: Mapped[MutableDict[str, Any]] = mapped_column(
-      MutableDict.as_mutable(DynamicJSON), default={}
-  )
-
-  create_time: Mapped[datetime] = mapped_column(
-      PreciseTimestamp, default=func.now()
-  )
-  update_time: Mapped[datetime] = mapped_column(
-      PreciseTimestamp, default=func.now(), onupdate=func.now()
-  )
-
-  storage_events: Mapped[list[StorageEvent]] = relationship(
-      "StorageEvent",
-      back_populates="storage_session",
-  )
-
-  def __repr__(self):
-    return f"<StorageSession(id={self.id}, update_time={self.update_time})>"
-
-  @property
-  def _dialect_name(self) -> Optional[str]:
-    session = inspect(self).session
-    return session.bind.dialect.name if session else None
-
-  @property
-  def update_timestamp_tz(self) -> datetime:
-    """Returns the time zone aware update timestamp."""
-    if self._dialect_name == "sqlite":
-      # SQLite does not support timezone. SQLAlchemy returns a naive datetime
-      # object without timezone information. We need to convert it to UTC
-      # manually.
-      return self.update_time.replace(tzinfo=timezone.utc).timestamp()
-    return self.update_time.timestamp()
-
-  def to_session(
-      self,
-      state: dict[str, Any] | None = None,
-      events: list[Event] | None = None,
-  ) -> Session:
-    """Converts the storage session to a session object."""
-    if state is None:
-      state = {}
-    if events is None:
-      events = []
-
-    return Session(
-        app_name=self.app_name,
-        user_id=self.user_id,
-        id=self.id,
-        state=state,
-        events=events,
-        last_update_time=self.update_timestamp_tz,
-    )
-
-
-class StorageEvent(Base):
-  """Represents an event stored in the database."""
-
-  __tablename__ = "events"
-
-  id: Mapped[str] = mapped_column(
-      String(DEFAULT_MAX_KEY_LENGTH), primary_key=True
-  )
-  app_name: Mapped[str] = mapped_column(
-      String(DEFAULT_MAX_KEY_LENGTH), primary_key=True
-  )
-  user_id: Mapped[str] = mapped_column(
-      String(DEFAULT_MAX_KEY_LENGTH), primary_key=True
-  )
-  session_id: Mapped[str] = mapped_column(
-      String(DEFAULT_MAX_KEY_LENGTH), primary_key=True
-  )
-
-  invocation_id: Mapped[str] = mapped_column(String(DEFAULT_MAX_VARCHAR_LENGTH))
-  timestamp: Mapped[PreciseTimestamp] = mapped_column(
-      PreciseTimestamp, default=func.now()
-  )
-  event_data: Mapped[dict[str, Any]] = mapped_column(DynamicJSON)
-
-  storage_session: Mapped[StorageSession] = relationship(
-      "StorageSession",
-      back_populates="storage_events",
-  )
-
-  __table_args__ = (
-      ForeignKeyConstraint(
-          ["app_name", "user_id", "session_id"],
-          ["sessions.app_name", "sessions.user_id", "sessions.id"],
-          ondelete="CASCADE",
-      ),
-  )
-
-  @classmethod
-  def from_event(cls, session: Session, event: Event) -> StorageEvent:
-    """Creates a StorageEvent from an Event."""
-    return StorageEvent(
-        id=event.id,
-        invocation_id=event.invocation_id,
-        session_id=session.id,
-        app_name=session.app_name,
-        user_id=session.user_id,
-        timestamp=datetime.fromtimestamp(event.timestamp),
-        event_data=event.model_dump(exclude_none=True, mode="json"),
-    )
-
-  def to_event(self) -> Event:
-    """Converts the StorageEvent to an Event."""
-    return Event.model_validate({
-        **self.event_data,
-        "id": self.id,
-        "invocation_id": self.invocation_id,
-        "timestamp": self.timestamp.timestamp(),
-    })
-
-
-class StorageAppState(Base):
-  """Represents an app state stored in the database."""
-
-  __tablename__ = "app_states"
-
-  app_name: Mapped[str] = mapped_column(
-      String(DEFAULT_MAX_KEY_LENGTH), primary_key=True
-  )
-  state: Mapped[MutableDict[str, Any]] = mapped_column(
-      MutableDict.as_mutable(DynamicJSON), default={}
-  )
-  update_time: Mapped[datetime] = mapped_column(
-      PreciseTimestamp, default=func.now(), onupdate=func.now()
-  )
-
-
-class StorageUserState(Base):
-  """Represents a user state stored in the database."""
-
-  __tablename__ = "user_states"
-
-  app_name: Mapped[str] = mapped_column(
-      String(DEFAULT_MAX_KEY_LENGTH), primary_key=True
-  )
-  user_id: Mapped[str] = mapped_column(
-      String(DEFAULT_MAX_KEY_LENGTH), primary_key=True
-  )
-  state: Mapped[MutableDict[str, Any]] = mapped_column(
-      MutableDict.as_mutable(DynamicJSON), default={}
-  )
-  update_time: Mapped[datetime] = mapped_column(
-      PreciseTimestamp, default=func.now(), onupdate=func.now()
-  )
-
-
-def set_sqlite_pragma(dbapi_connection, connection_record):
+def _set_sqlite_pragma(dbapi_connection, connection_record):
   cursor = dbapi_connection.cursor()
   cursor.execute("PRAGMA foreign_keys=ON")
   cursor.close()
+
+
+def _merge_state(
+    app_state: dict[str, Any],
+    user_state: dict[str, Any],
+    session_state: dict[str, Any],
+) -> dict[str, Any]:
+  """Merge app, user, and session states into a single state dictionary."""
+  merged_state = copy.deepcopy(session_state)
+  for key in app_state.keys():
+    merged_state[State.APP_PREFIX + key] = app_state[key]
+  for key in user_state.keys():
+    merged_state[State.USER_PREFIX + key] = user_state[key]
+  return merged_state
 
 
 class DatabaseSessionService(BaseSessionService):
@@ -305,10 +79,9 @@ class DatabaseSessionService(BaseSessionService):
     # 3. Initialize all properties
     try:
       db_engine = create_async_engine(db_url, **kwargs)
-
       if db_engine.dialect.name == "sqlite":
         # Set sqlite pragma to enable foreign keys constraints
-        event.listen(db_engine.sync_engine, "connect", set_sqlite_pragma)
+        event.listen(db_engine.sync_engine, "connect", _set_sqlite_pragma)
 
     except Exception as e:
       if isinstance(e, ArgumentError):
@@ -328,6 +101,7 @@ class DatabaseSessionService(BaseSessionService):
     logger.info("Local timezone: %s", local_timezone)
 
     self.db_engine: AsyncEngine = db_engine
+    self.metadata: MetaData = MetaData()
 
     # DB session factory method
     self.database_session_factory: async_sessionmaker[
@@ -347,46 +121,10 @@ class DatabaseSessionService(BaseSessionService):
     async with self._table_creation_lock:
       # Double-check after acquiring the lock
       if not self._tables_created:
-        # Check schema version BEFORE creating tables.
-        # This prevents creating metadata table on a v0.1 DB.
-        async with self.database_session_factory() as sql_session:
-          version, is_v01 = await sql_session.run_sync(
-              _schema_check.get_version_and_v01_status_sync
-          )
-
-          if is_v01:
-            raise RuntimeError(
-                "Database schema appears to be v0.1, but"
-                f" {_schema_check.CURRENT_SCHEMA_VERSION} is required. Please"
-                " migrate the database using 'adk migrate session'."
-            )
-          elif version and version < _schema_check.CURRENT_SCHEMA_VERSION:
-            raise RuntimeError(
-                f"Database schema version is {version}, but current version is"
-                f" {_schema_check.CURRENT_SCHEMA_VERSION}. Please migrate"
-                " the database to the latest version using 'adk migrate"
-                " session'."
-            )
-
         async with self.db_engine.begin() as conn:
           # Uncomment to recreate DB every time
-          # await conn.run_sync(Base.metadata.drop_all)
-          await conn.run_sync(Base.metadata.create_all)
-
-        # If we are here, DB is either new or >= current version.
-        # If new or without metadata row, stamp it as current version.
-        async with self.database_session_factory() as sql_session:
-          metadata = await sql_session.get(
-              StorageMetadata, _schema_check.SCHEMA_VERSION_KEY
-          )
-          if not metadata:
-            sql_session.add(
-                StorageMetadata(
-                    key=_schema_check.SCHEMA_VERSION_KEY,
-                    value=_schema_check.CURRENT_SCHEMA_VERSION,
-                )
-            )
-            await sql_session.commit()
+          # await conn.run_sync(BaseV0.metadata.drop_all)
+          await conn.run_sync(BaseV0.metadata.create_all)
         self._tables_created = True
 
   @override
@@ -405,6 +143,9 @@ class DatabaseSessionService(BaseSessionService):
     # 5. Return the session
     await self._ensure_tables_created()
     async with self.database_session_factory() as sql_session:
+      StorageSession = StorageSessionV0
+      StorageAppState = StorageAppStateV0
+      StorageUserState = StorageUserStateV0
 
       if session_id and await sql_session.get(
           StorageSession, (app_name, user_id, session_id)
@@ -473,6 +214,11 @@ class DatabaseSessionService(BaseSessionService):
     # 2. Get all the events based on session id and filtering config
     # 3. Convert and return the session
     async with self.database_session_factory() as sql_session:
+      StorageSession = StorageSessionV0
+      StorageEvent = StorageEventV0
+      StorageAppState = StorageAppStateV0
+      StorageUserState = StorageUserStateV0
+
       storage_session = await sql_session.get(
           StorageSession, (app_name, user_id, session_id)
       )
@@ -522,6 +268,10 @@ class DatabaseSessionService(BaseSessionService):
   ) -> ListSessionsResponse:
     await self._ensure_tables_created()
     async with self.database_session_factory() as sql_session:
+      StorageSession = StorageSessionV0
+      StorageAppState = StorageAppStateV0
+      StorageUserState = StorageUserStateV0
+
       stmt = select(StorageSession).filter(StorageSession.app_name == app_name)
       if user_id is not None:
         stmt = stmt.filter(StorageSession.user_id == user_id)
@@ -564,6 +314,8 @@ class DatabaseSessionService(BaseSessionService):
   ) -> None:
     await self._ensure_tables_created()
     async with self.database_session_factory() as sql_session:
+      StorageSession = StorageSessionV0
+
       stmt = delete(StorageSession).where(
           StorageSession.app_name == app_name,
           StorageSession.user_id == user_id,
@@ -585,6 +337,11 @@ class DatabaseSessionService(BaseSessionService):
     # 2. Update session attributes based on event config
     # 3. Store event to table
     async with self.database_session_factory() as sql_session:
+      StorageSession = StorageSessionV0
+      StorageEvent = StorageEventV0
+      StorageAppState = StorageAppStateV0
+      StorageUserState = StorageUserStateV0
+
       storage_session = await sql_session.get(
           StorageSession, (session.app_name, session.user_id, session.id)
       )
@@ -623,9 +380,7 @@ class DatabaseSessionService(BaseSessionService):
           storage_session.state = storage_session.state | session_state_delta
 
       if storage_session._dialect_name == "sqlite":
-        update_time = datetime.fromtimestamp(
-            event.timestamp, timezone.utc
-        ).replace(tzinfo=None)
+        update_time = datetime.utcfromtimestamp(event.timestamp)
       else:
         update_time = datetime.fromtimestamp(event.timestamp)
       storage_session.update_time = update_time
@@ -640,17 +395,3 @@ class DatabaseSessionService(BaseSessionService):
     # Also update the in-memory session
     await super().append_event(session=session, event=event)
     return event
-
-
-def _merge_state(
-    app_state: dict[str, Any],
-    user_state: dict[str, Any],
-    session_state: dict[str, Any],
-) -> dict[str, Any]:
-  """Merge app, user, and session states into a single state dictionary."""
-  merged_state = copy.deepcopy(session_state)
-  for key in app_state.keys():
-    merged_state[State.APP_PREFIX + key] = app_state[key]
-  for key in user_state.keys():
-    merged_state[State.USER_PREFIX + key] = user_state[key]
-  return merged_state
