@@ -54,7 +54,7 @@ class LocalEvalSetResultsManager(EvalSetResultsManager):
     if not os.path.exists(app_eval_history_dir):
       os.makedirs(app_eval_history_dir)
     # Convert to json and write to file.
-    eval_set_result_json = eval_set_result.model_dump_json()
+    eval_set_result_json = eval_set_result.model_dump(mode="json")
     eval_set_result_file_path = os.path.join(
         app_eval_history_dir,
         eval_set_result.eval_set_result_name + _EVAL_SET_RESULT_FILE_EXTENSION,
@@ -80,7 +80,7 @@ class LocalEvalSetResultsManager(EvalSetResultsManager):
       raise NotFoundError(f"Eval set result `{eval_set_result_id}` not found.")
     with open(maybe_eval_result_file_path, "r", encoding="utf-8") as file:
       eval_result_data = json.load(file)
-    return EvalSetResult.model_validate_json(eval_result_data)
+    return EvalSetResult.model_validate(eval_result_data)
 
   @override
   def list_eval_set_results(self, app_name: str) -> list[str]:
