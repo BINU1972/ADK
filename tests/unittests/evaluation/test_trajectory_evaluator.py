@@ -397,3 +397,39 @@ def test_evaluate_invocations_no_invocations(evaluator: TrajectoryEvaluator):
   assert result.overall_score is None
   assert result.overall_eval_status == EvalStatus.NOT_EVALUATED
   assert not result.per_invocation_results
+
+
+@pytest.mark.parametrize(
+    "match_type_input, expected_enum",
+    [
+        # String values
+        ("EXACT", ToolTrajectoryCriterion.MatchType.EXACT),
+        ("IN_ORDER", ToolTrajectoryCriterion.MatchType.IN_ORDER),
+        ("ANY_ORDER", ToolTrajectoryCriterion.MatchType.ANY_ORDER),
+        # Enum values
+        (
+            ToolTrajectoryCriterion.MatchType.IN_ORDER,
+            ToolTrajectoryCriterion.MatchType.IN_ORDER,
+        ),
+        # Integer values
+        (0, ToolTrajectoryCriterion.MatchType.EXACT),
+        (1, ToolTrajectoryCriterion.MatchType.IN_ORDER),
+        (2, ToolTrajectoryCriterion.MatchType.ANY_ORDER),
+    ],
+)
+def test_tool_trajectory_criterion_accepts_valid_match_types(
+    match_type_input, expected_enum
+):
+  """Tests that ToolTrajectoryCriterion accepts string, enum, and int values."""
+  criterion = ToolTrajectoryCriterion(
+      threshold=0.5, match_type=match_type_input
+  )
+  assert criterion.match_type == expected_enum
+
+
+def test_tool_trajectory_criterion_rejects_invalid_string():
+  """Tests that ToolTrajectoryCriterion rejects invalid string values."""
+  with pytest.raises(ValueError) as exc_info:
+    ToolTrajectoryCriterion(threshold=0.5, match_type="INVALID")
+  assert "Invalid match_type" in str(exc_info.value)
+  assert "EXACT, IN_ORDER, ANY_ORDER" in str(exc_info.value)

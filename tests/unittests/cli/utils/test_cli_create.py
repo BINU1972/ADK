@@ -301,3 +301,51 @@ def test_get_gcp_region_from_gcloud_fail(
       ),
   )
   assert cli_create._get_gcp_region_from_gcloud() == ""
+
+
+# run_cmd validation
+@pytest.mark.parametrize(
+    "invalid_name, error_substring",
+    [
+        ("my-agent", "must be a valid identifier"),
+        ("my agent", "must be a valid identifier"),
+        ("user", "reserved for end-user input"),
+    ],
+)
+def test_run_cmd_rejects_invalid_agent_names(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    invalid_name: str,
+    error_substring: str,
+) -> None:
+  """run_cmd should reject invalid agent names."""
+  monkeypatch.setattr(os, "getcwd", lambda: str(tmp_path))
+  with pytest.raises(click.UsageError) as exc_info:
+    cli_create.run_cmd(
+        invalid_name,
+        model="gemini-2.5-flash",
+        google_api_key="test-key",
+        google_cloud_project=None,
+        google_cloud_region=None,
+        type="code",
+    )
+  assert error_substring in str(exc_info.value)
+
+
+@pytest.mark.parametrize("valid_name", ["my_agent", "agent123"])
+def test_run_cmd_accepts_valid_agent_names(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, valid_name: str
+) -> None:
+  """run_cmd should accept valid Python identifiers."""
+  monkeypatch.setattr(os, "getcwd", lambda: str(tmp_path))
+  monkeypatch.setattr(click, "prompt", lambda *a, **k: "1")  # Choose type
+
+  cli_create.run_cmd(
+      valid_name,
+      model="gemini-2.5-flash",
+      google_api_key="test-key",
+      google_cloud_project=None,
+      google_cloud_region=None,
+      type="code",
+  )
+  assert (tmp_path / valid_name).exists()
