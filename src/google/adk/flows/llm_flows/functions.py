@@ -39,6 +39,7 @@ from ...telemetry.tracing import trace_merged_tool_calls
 from ...telemetry.tracing import trace_tool_call
 from ...telemetry.tracing import tracer
 from ...tools.base_tool import BaseTool
+from ...tools.function_tool import FunctionTool
 from ...tools.tool_confirmation import ToolConfirmation
 from ...tools.tool_context import ToolContext
 from ...utils.context_utils import Aclosing
@@ -786,6 +787,270 @@ async def __call_tool_async(
 ) -> Any:
   """Calls the tool."""
   return await tool.run_async(args=args, tool_context=tool_context)
+
+
+def _is_streaming_tool(tool: BaseTool) -> bool:
+  """Checks if a tool is a streaming tool (async generator function).
+
+  Args:
+    tool: The tool to check.
+
+  Returns:
+    True if the tool's function is an async generator, False otherwise.
+  """
+  return hasattr(tool, 'func') and inspect.isasyncgenfunction(tool.func)
+
+
+async def _execute_streaming_tool_async(
+    tool: BaseTool,
+    function_args: dict[str, Any],
+    tool_context: ToolContext,
+    invocation_context: InvocationContext,
+) -> AsyncGenerator[Event, None]:
+  """Executes a streaming tool and yields Events for each intermediate result.
+
+  Args:
+    tool: The streaming tool to execute.
+    function_args: The function call arguments.
+    tool_context: The tool context.
+    invocation_context: The invocation context.
+
+  Yields:
+    Events for each intermediate result yielded by the streaming tool.
+  """
+  task = None
+  try:
+    # Run before_tool_callbacks
+    function_response = (
+        await invocation_context.plugin_manager.run_before_tool_callback(
+            tool=tool, tool_args=function_args, tool_context=tool_context
+        )
+    )
+    if function_response is not None:
+      # Plugin overrode the function response, yield it and return
+      event = __build_response_event(
+          tool, function_response, tool_context, invocation_context
+      )
+      yield event
+      return
+
+    # For FunctionTool, prepare arguments using the same logic as run_async
+    # This ensures argument preprocessing, tool_context injection, confirmation
+    # handling, and mandatory args validation are applied consistently.
+    if isinstance(tool, FunctionTool):
+      prepared_args, error_response = (
+          await tool._prepare_args_and_check_confirmation(
+              args=function_args, tool_context=tool_context
+          )
+      )
+      if error_response is not None:
+        # Confirmation required/rejected or missing mandatory args
+        event = __build_response_event(
+            tool, error_response, tool_context, invocation_context
+        )
+        yield event
+        return
+      function_args = prepared_args
+
+    # Create a queue to buffer results from the async generator
+    # Queue can contain: dict results, non-dict types (e.g., strings), Exception objects, or None
+    result_queue: asyncio.Queue[Optional[Any]] = asyncio.Queue()
+
+    # Background task to run the generator and put results in queue
+    async def _run_generator():
+      try:
+        # Get the async generator from the tool
+        # For FunctionTool, function_args now includes preprocessed args and tool_context
+        # For other tools, use the original function_args
+        agen = tool.func(**function_args)
+        async with Aclosing(agen) as gen:
+          async for result in gen:
+            await result_queue.put(result)
+        await result_queue.put(None)  # Signal completion
+      except Exception as e:
+        await result_queue.put(e)  # Signal error
+
+    task = asyncio.create_task(_run_generator())
+
+    # Track the task for cancellation
+    # Initialize if None (for direct calls, e.g., in tests)
+    # Note: When called from handle_function_calls_async_with_streaming,
+    # this should already be initialized before concurrent tasks start
+    if invocation_context.active_streaming_tools is None:
+      invocation_context.active_streaming_tools = {}
+    invocation_context.active_streaming_tools[tool.name] = ActiveStreamingTool(
+        task=task
+    )
+
+    # Yield Events as results come in
+    while True:
+      result = await result_queue.get()
+      if result is None:
+        # Generator completed normally
+        break
+      if isinstance(result, Exception):
+        # Generator raised an exception
+        raise result
+
+      # Ensure result is a dict
+      if not isinstance(result, dict):
+        result = {'result': result}
+
+      # Create and yield Event for this intermediate result
+      event = __build_response_event(
+          tool, result, tool_context, invocation_context
+      )
+      yield event
+
+  except asyncio.CancelledError:
+    # Clean up on cancellation
+    if task and not task.done():
+      task.cancel()
+      try:
+        await task
+      except asyncio.CancelledError:
+        pass
+    raise
+  except Exception as e:
+    # Handle errors
+
+    # Run error callbacks
+    error_response = (
+        await invocation_context.plugin_manager.run_on_tool_error_callback(
+            tool=tool,
+            tool_args=function_args,
+            tool_context=tool_context,
+            error=e,
+        )
+    )
+    if error_response is not None:
+      event = __build_response_event(
+          tool, error_response, tool_context, invocation_context
+      )
+      yield event
+      return
+
+    # Re-raise if no error callback handled it
+    raise
+  finally:
+    # Clean up active_streaming_tools tracking
+    if (
+        invocation_context.active_streaming_tools
+        and tool.name in invocation_context.active_streaming_tools
+    ):
+      del invocation_context.active_streaming_tools[tool.name]
+
+
+async def handle_function_calls_async_with_streaming(
+    invocation_context: InvocationContext,
+    function_calls: list[types.FunctionCall],
+    tools_dict: dict[str, BaseTool],
+    tool_confirmation_dict: Optional[dict[str, ToolConfirmation]] = None,
+) -> AsyncGenerator[Event, None]:
+  """Handles function calls with support for streaming tools.
+
+  Executes all tools (both regular and streaming) concurrently and yields
+  Events as they become available. This maximizes asyncio performance by
+  allowing all tools to run in parallel.
+
+  Args:
+    invocation_context: The invocation context.
+    function_calls: List of function calls to handle.
+    tools_dict: Dictionary of available tools.
+    tool_confirmation_dict: Optional dictionary of tool confirmations.
+
+  Yields:
+    Events for function responses, including intermediate results from
+    streaming tools, as they become available from any tool.
+  """
+  # Initialize active_streaming_tools before starting any concurrent tasks
+  # to avoid race conditions
+  if invocation_context.active_streaming_tools is None:
+    invocation_context.active_streaming_tools = {}
+
+  # Separate streaming and non-streaming tools
+  streaming_calls = []
+  regular_calls = []
+
+  for function_call in function_calls:
+    tool = tools_dict.get(function_call.name)
+    if tool and _is_streaming_tool(tool):
+      streaming_calls.append(function_call)
+    else:
+      regular_calls.append(function_call)
+
+  # Queue to merge events from all concurrent tasks
+  event_queue: asyncio.Queue[Optional[Event]] = asyncio.Queue()
+  active_tasks: list[asyncio.Task] = []
+
+  # Task to handle regular tools
+  async def _handle_regular_tools():
+    if regular_calls:
+      regular_event = await handle_function_call_list_async(
+          invocation_context,
+          regular_calls,
+          tools_dict,
+          filters=None,
+          tool_confirmation_dict=tool_confirmation_dict,
+      )
+      if regular_event:
+        await event_queue.put(regular_event)
+    await event_queue.put(None)  # Signal completion
+
+  # Task to handle a single streaming tool
+  async def _handle_streaming_tool(function_call: types.FunctionCall):
+    try:
+      tool = tools_dict[function_call.name]
+      function_args = (
+          copy.deepcopy(function_call.args) if function_call.args else {}
+      )
+
+      tool_context = _create_tool_context(
+          invocation_context,
+          function_call,
+          tool_confirmation_dict.get(function_call.id)
+          if tool_confirmation_dict
+          else None,
+      )
+
+      async for event in _execute_streaming_tool_async(
+          tool, function_args, tool_context, invocation_context
+      ):
+        await event_queue.put(event)
+    finally:
+      await event_queue.put(None)  # Signal completion
+
+  # Start all tasks concurrently
+  if regular_calls:
+    active_tasks.append(asyncio.create_task(_handle_regular_tools()))
+
+  for function_call in streaming_calls:
+    active_tasks.append(
+        asyncio.create_task(_handle_streaming_tool(function_call))
+    )
+
+  # If no tasks, return early
+  if not active_tasks:
+    return
+
+  # Yield events as they arrive from any task
+  completed_tasks = 0
+  total_tasks = len(active_tasks)
+
+  while completed_tasks < total_tasks:
+    event = await event_queue.get()
+    if event is None:
+      # Task completed
+      completed_tasks += 1
+    else:
+      yield event
+
+  # Wait for all tasks to complete and check for exceptions
+  results = await asyncio.gather(*active_tasks, return_exceptions=True)
+  for result in results:
+    if isinstance(result, Exception):
+      # Re-raise the first exception encountered to signal failure
+      raise result
 
 
 def __build_response_event(
