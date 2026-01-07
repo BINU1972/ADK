@@ -593,3 +593,80 @@ async def test_receive_handles_output_transcription_fragments(
   assert responses[2].output_transcription.text == 'How can I help?'
   assert responses[2].output_transcription.finished is True
   assert responses[2].partial is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('tx_direction', ['input', 'output'])
+@pytest.mark.parametrize(
+    'fragments',
+    [
+        ('That', "'s great", "That's great"),
+        ("That'", 's great', "That's great"),
+        ("That's", 'great', "That's great"),
+        ("That's", ' great', "That's great"),
+        ("That's ", 'great', "That's great"),
+        ('Great', '! Good to hear', 'Great! Good to hear'),
+        ('Great!', 'Good to hear', 'Great! Good to hear'),
+        ('Great! ', 'Good to hear', 'Great! Good to hear'),
+        ('Great! Good', 'to hear', 'Great! Good to hear'),
+        ('Great! Good ', 'to hear', 'Great! Good to hear'),
+        ('Great! Good', ' to hear', 'Great! Good to hear'),
+        ("Is that parents' job", '?', "Is that parents' job?"),
+        ("Is that parents' ", 'job?', "Is that parents' job?"),
+        ("Is that parents'", 'job?', "Is that parents' job?"),
+        ('Is that parents', "'job?", "Is that parents' job?"),
+        ('Is that parents', " 'job?", "Is that parents' job?"),
+    ],
+)
+async def test_receive_final_transcription_space_between_fragments(
+    gemini_connection, mock_gemini_session, tx_direction, fragments
+):
+  """Test receive final transcription fragments are joined with a space between words."""
+  fragment1, fragment2, expected = fragments
+
+  def _create_mock_transcription_message(
+      text: str | None, finished: bool, direction: str
+  ) -> mock.Mock:
+    msg = mock.Mock()
+    msg.usage_metadata = None
+    msg.server_content = mock.Mock()
+    msg.server_content.model_turn = None
+    msg.server_content.interrupted = False
+    msg.server_content.turn_complete = False
+    msg.server_content.generation_complete = False
+    msg.tool_call = None
+    msg.session_resumption_update = None
+
+    transcription = types.Transcription(text=text, finished=finished)
+    if direction == 'input':
+      msg.server_content.input_transcription = transcription
+      msg.server_content.output_transcription = None
+    else:
+      msg.server_content.input_transcription = None
+      msg.server_content.output_transcription = transcription
+    return msg
+
+  message1 = _create_mock_transcription_message(fragment1, False, tx_direction)
+  message2 = _create_mock_transcription_message(fragment2, False, tx_direction)
+  message3 = _create_mock_transcription_message(None, True, tx_direction)
+
+  async def mock_receive_generator():
+    yield message1
+    yield message2
+    yield message3
+
+  receive_mock = mock.Mock(return_value=mock_receive_generator())
+  mock_gemini_session.receive = receive_mock
+
+  responses = [resp async for resp in gemini_connection.receive()]
+
+  # find the finished transcription response
+  attr_name = f'{tx_direction}_transcription'
+  finished_resps = [
+      r
+      for r in responses
+      if getattr(r, attr_name) and getattr(r, attr_name).finished
+  ]
+  assert finished_resps, 'Expected finished transcription response'
+  transcription = getattr(finished_resps[0], attr_name)
+  assert transcription.text == expected

@@ -16,11 +16,13 @@ from __future__ import annotations
 
 import logging
 from typing import AsyncGenerator
+from typing import TYPE_CHECKING
 from typing import Union
 
 from google.genai import types
 
 from ..utils.context_utils import Aclosing
+from ..utils.transcription_utils import join_fragment
 from ..utils.variant_utils import GoogleLLMVariant
 from .base_llm_connection import BaseLlmConnection
 from .llm_response import LlmResponse
@@ -28,7 +30,7 @@ from .llm_response import LlmResponse
 logger = logging.getLogger('google_adk.' + __name__)
 
 RealtimeInput = Union[types.Blob, types.ActivityStart, types.ActivityEnd]
-from typing import TYPE_CHECKING
+
 
 if TYPE_CHECKING:
   from google.genai import live
@@ -181,13 +183,16 @@ class GeminiLlmConnection(BaseLlmConnection):
           # generation_complete, causing transcription to appear after
           # tool_call in the session log.
           if message.server_content.input_transcription:
-            if message.server_content.input_transcription.text:
-              self._input_transcription_text += (
-                  message.server_content.input_transcription.text
+            if (
+                new_input_transcription_chunk := message.server_content.input_transcription.text
+            ):
+              existing = self._input_transcription_text
+              self._input_transcription_text = join_fragment(
+                  existing, new_input_transcription_chunk
               )
               yield LlmResponse(
                   input_transcription=types.Transcription(
-                      text=message.server_content.input_transcription.text,
+                      text=new_input_transcription_chunk,
                       finished=False,
                   ),
                   partial=True,
@@ -204,13 +209,16 @@ class GeminiLlmConnection(BaseLlmConnection):
               )
               self._input_transcription_text = ''
           if message.server_content.output_transcription:
-            if message.server_content.output_transcription.text:
-              self._output_transcription_text += (
-                  message.server_content.output_transcription.text
+            if (
+                new_output_transcription_chunk := message.server_content.output_transcription.text
+            ):
+              existing = self._output_transcription_text
+              self._output_transcription_text = join_fragment(
+                  existing, new_output_transcription_chunk
               )
               yield LlmResponse(
                   output_transcription=types.Transcription(
-                      text=message.server_content.output_transcription.text,
+                      text=new_output_transcription_chunk,
                       finished=False,
                   ),
                   partial=True,
