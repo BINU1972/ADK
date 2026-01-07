@@ -20,7 +20,6 @@ from pathlib import Path
 import signal
 import sys
 import tempfile
-import time
 from typing import Any
 from typing import Optional
 from unittest.mock import AsyncMock
@@ -38,14 +37,12 @@ from google.adk.errors.input_validation_error import InputValidationError
 from google.adk.evaluation.eval_case import EvalCase
 from google.adk.evaluation.eval_case import Invocation
 from google.adk.evaluation.eval_result import EvalSetResult
-from google.adk.evaluation.eval_set import EvalSet
 from google.adk.evaluation.in_memory_eval_sets_manager import InMemoryEvalSetsManager
 from google.adk.events.event import Event
 from google.adk.events.event_actions import EventActions
 from google.adk.runners import Runner
 from google.adk.sessions.in_memory_session_service import InMemorySessionService
 from google.adk.sessions.session import Session
-from google.adk.sessions.state import State
 from google.genai import types
 from pydantic import BaseModel
 import pytest
@@ -1286,7 +1283,6 @@ def test_a2a_agent_discovery(test_app_with_a2a):
   response = test_app_with_a2a.get("/list-apps")
   assert response.status_code == 200
   logger.info("A2A agent discovery test passed")
-
 
 def test_a2a_disabled_by_default(test_app):
   """Test that A2A functionality is disabled by default."""
