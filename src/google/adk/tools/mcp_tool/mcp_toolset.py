@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import sys
+import time
 from typing import Callable
 from typing import Dict
 from typing import List
@@ -96,6 +97,8 @@ class McpToolset(BaseToolset):
       header_provider: Optional[
           Callable[[ReadonlyContext], Dict[str, str]]
       ] = None,
+      cache: bool = False,
+      cache_ttl_seconds: Optional[int] = None,
   ):
     """Initializes the McpToolset.
 
@@ -121,6 +124,10 @@ class McpToolset(BaseToolset):
         tools.
       header_provider: A callable that takes a ReadonlyContext and returns a
         dictionary of headers to be used for the MCP session.
+      cache: If True, the toolset will cache the response from the
+        first `list_tools` call and reuse it for subsequent calls.
+      cache_ttl_seconds: If set, the in-memory cache will expire
+        after this many seconds.
     """
     super().__init__(tool_filter=tool_filter, tool_name_prefix=tool_name_prefix)
 
@@ -139,6 +146,11 @@ class McpToolset(BaseToolset):
     self._auth_scheme = auth_scheme
     self._auth_credential = auth_credential
     self._require_confirmation = require_confirmation
+    self._cache = cache
+    self._cache_ttl_seconds = cache_ttl_seconds
+    self._cached_tool_response: Optional[ListToolsResult] = None
+    self._cache_creation_time: Optional[float] = None
+    self._cache_lock = asyncio.Lock()
 
   @retry_on_errors
   async def get_tools(
@@ -154,41 +166,74 @@ class McpToolset(BaseToolset):
     Returns:
         List[BaseTool]: A list of tools available under the specified context.
     """
-    headers = (
-        self._header_provider(readonly_context)
-        if self._header_provider and readonly_context
-        else None
-    )
-    # Get session from session manager
-    session = await self._mcp_session_manager.create_session(headers=headers)
 
-    # Fetch available tools from the MCP server
-    timeout_in_seconds = (
-        self._connection_params.timeout
-        if hasattr(self._connection_params, "timeout")
-        else None
-    )
-    try:
-      tools_response: ListToolsResult = await asyncio.wait_for(
-          session.list_tools(), timeout=timeout_in_seconds
-      )
-    except Exception as e:
-      raise ConnectionError("Failed to get tools from MCP server.") from e
+    def _is_cache_valid() -> bool:
+      if not self._cache or not self._cached_tool_response:
+        return False
+
+      if self._cache_ttl_seconds is None:
+        return True  # No TTL set, consider cache always valid
+
+      if self._cache_creation_time is None:
+        # This should not happen in a well-initialized system
+        return False
+
+      elapsed = time.monotonic() - self._cache_creation_time
+      return elapsed <= self._cache_ttl_seconds
+
+    # First check without a lock for performance.
+    if _is_cache_valid():
+      tools_response = self._cached_tool_response
+    else:
+      # If cache is invalid, acquire lock to prevent stampede.
+      async with self._cache_lock:
+        # Double-check if cache was populated while waiting for the lock.
+        if _is_cache_valid():
+          tools_response = self._cached_tool_response
+        else:
+          # Cache is still invalid, so we are the one to fetch it.
+          headers = (
+              self._header_provider(readonly_context)
+              if self._header_provider and readonly_context
+              else None
+          )
+          session = await self._mcp_session_manager.create_session(
+              headers=headers
+          )
+
+          timeout_in_seconds = (
+              self._connection_params.timeout
+              if hasattr(self._connection_params, "timeout")
+              else None
+          )
+          try:
+            fetched_tools = await asyncio.wait_for(
+                session.list_tools(), timeout=timeout_in_seconds
+            )
+            if self._cache:
+              self._cached_tool_response = fetched_tools
+              self._cache_creation_time = time.monotonic()
+            tools_response = fetched_tools
+          except Exception as e:
+            raise ConnectionError(
+                "Failed to get tools from MCP server."
+            ) from e
 
     # Apply filtering based on context and tool_filter
     tools = []
-    for tool in tools_response.tools:
-      mcp_tool = MCPTool(
-          mcp_tool=tool,
-          mcp_session_manager=self._mcp_session_manager,
-          auth_scheme=self._auth_scheme,
-          auth_credential=self._auth_credential,
-          require_confirmation=self._require_confirmation,
-          header_provider=self._header_provider,
-      )
+    if tools_response:
+      for tool in tools_response.tools:
+        mcp_tool = MCPTool(
+            mcp_tool=tool,
+            mcp_session_manager=self._mcp_session_manager,
+            auth_scheme=self._auth_scheme,
+            auth_credential=self._auth_credential,
+            require_confirmation=self._require_confirmation,
+            header_provider=self._header_provider,
+        )
 
-      if self._is_tool_selected(mcp_tool, readonly_context):
-        tools.append(mcp_tool)
+        if self._is_tool_selected(mcp_tool, readonly_context):
+          tools.append(mcp_tool)
     return tools
 
   async def close(self) -> None:
@@ -230,6 +275,7 @@ class McpToolset(BaseToolset):
         auth_scheme=mcp_toolset_config.auth_scheme,
         auth_credential=mcp_toolset_config.auth_credential,
     )
+    
 
 
 class MCPToolset(McpToolset):
