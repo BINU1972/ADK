@@ -494,6 +494,12 @@ def adk_services_options(*, default_use_local_storage: bool = True):
     ),
     callback=validate_exclusive,
 )
+@click.option(
+    "--log_level",
+    type=LOG_LEVELS,
+    default="INFO",
+    help="Optional. Set the logging level",
+)
 @click.argument(
     "agent",
     type=click.Path(
@@ -506,6 +512,7 @@ def cli_run(
     session_id: Optional[str],
     replay: Optional[str],
     resume: Optional[str],
+    log_level: str = "INFO",
     session_service_uri: Optional[str] = None,
     artifact_service_uri: Optional[str] = None,
     memory_service_uri: Optional[str] = None,
@@ -519,7 +526,7 @@ def cli_run(
 
     adk run path/to/my_agent
   """
-  logs.log_to_tmp_folder()
+  logs.log_to_tmp_folder(level=getattr(logging, log_level.upper()))
 
   # Validation warning for memory_service_uri (not supported for adk run)
   if memory_service_uri:
