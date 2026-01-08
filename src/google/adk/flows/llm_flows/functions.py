@@ -42,6 +42,7 @@ from ...tools.base_tool import BaseTool
 from ...tools.tool_confirmation import ToolConfirmation
 from ...tools.tool_context import ToolContext
 from ...utils.context_utils import Aclosing
+from ...utils.telemetry_utils import is_telemetry_enabled
 
 if TYPE_CHECKING:
   from ...agents.llm_agent import LlmAgent
@@ -255,7 +256,7 @@ async def handle_function_call_list_async(
       function_response_events
   )
 
-  if len(function_response_events) > 1:
+  if len(function_response_events) > 1 and is_telemetry_enabled(agent):
     # this is needed for debug traces of parallel calls
     # individual response with tool.name is traced in __build_response_event
     # (we drop tool.name from span name here as this is merged event)
@@ -425,6 +426,8 @@ async def _execute_single_function_call_async(
     )
     return function_response_event
 
+  if not is_telemetry_enabled(agent):
+    return await _run_with_trace()
   with tracer.start_as_current_span(f'execute_tool {tool.name}'):
     try:
       function_response_event = await _run_with_trace()
@@ -486,7 +489,7 @@ async def handle_function_calls_live(
   merged_event = merge_parallel_function_response_events(
       function_response_events
   )
-  if len(function_response_events) > 1:
+  if len(function_response_events) > 1 and is_telemetry_enabled(agent):
     # this is needed for debug traces of parallel calls
     # individual response with tool.name is traced in __build_response_event
     # (we drop tool.name from span name here as this is merged event)
@@ -575,6 +578,8 @@ async def _execute_single_function_call_live(
     )
     return function_response_event
 
+  if not is_telemetry_enabled(agent):
+    return await _run_with_trace()
   with tracer.start_as_current_span(f'execute_tool {tool.name}'):
     try:
       function_response_event = await _run_with_trace()

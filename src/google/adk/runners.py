@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import inspect
 import logging
 from pathlib import Path
@@ -63,6 +64,7 @@ from .telemetry.tracing import tracer
 from .tools.base_toolset import BaseToolset
 from .utils._debug_output import print_event
 from .utils.context_utils import Aclosing
+from .utils.telemetry_utils import is_telemetry_enabled
 
 logger = logging.getLogger('google_adk.' + __name__)
 
@@ -447,7 +449,13 @@ class Runner:
         new_message: Optional[types.Content] = None,
         invocation_id: Optional[str] = None,
     ) -> AsyncGenerator[Event, None]:
-      with tracer.start_as_current_span('invocation'):
+      span_context = contextlib.nullcontext()
+      if is_telemetry_enabled(self.agent):
+        from .telemetry.tracing import tracer
+
+        span_context = tracer.start_as_current_span(f'invocation')
+
+      with span_context as span:
         session = await self.session_service.get_session(
             app_name=self.app_name, user_id=user_id, session_id=session_id
         )

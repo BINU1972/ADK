@@ -12,7 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import contextlib
 import os
+from unittest import mock
 
 from pytest import fixture
 from pytest import FixtureRequest
@@ -101,3 +103,14 @@ def _is_explicitly_marked(mark_name: str, metafunc: Metafunc) -> bool:
       if mark.name == 'parametrize' and mark.args[0] == mark_name:
         return True
   return False
+
+
+@fixture
+def context_manager_with_span(span=None):
+  span = span or mock.MagicMock()
+
+  @contextlib.contextmanager
+  def _cm():
+    yield span
+
+  return _cm()

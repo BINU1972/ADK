@@ -33,6 +33,7 @@ from typing_extensions import override
 from ..utils._client_labels_utils import get_client_labels
 from ..utils.context_utils import Aclosing
 from ..utils.streaming_utils import StreamingResponseAggregator
+from ..utils.telemetry_utils import is_telemetry_enabled
 from ..utils.variant_utils import GoogleLLMVariant
 from .base_llm import BaseLlm
 from .base_llm_connection import BaseLlmConnection
@@ -127,6 +128,11 @@ class Gemini(BaseLlm):
   ```
   """
 
+  disable_telemetry: bool = False
+  """A bool to flag whether or not telemetry should be being disabled for
+  Gemini LLM interactions.
+  """
+
   @classmethod
   @override
   def supported_models(cls) -> list[str]:
@@ -165,11 +171,18 @@ class Gemini(BaseLlm):
     cache_metadata = None
     cache_manager = None
     if llm_request.cache_config:
-      from ..telemetry.tracing import tracer
       from .gemini_context_cache_manager import GeminiContextCacheManager
 
-      with tracer.start_as_current_span('handle_context_caching') as span:
-        cache_manager = GeminiContextCacheManager(self.api_client)
+      span_context = contextlib.nullcontext()
+      if is_telemetry_enabled(self):
+        from ..telemetry.tracing import tracer
+
+        span_context = tracer.start_as_current_span(f'handle_context_caching')
+
+      with span_context as span:
+        cache_manager = GeminiContextCacheManager(
+            self.api_client, disable_telemetry=self.disable_telemetry
+        )
         cache_metadata = await cache_manager.handle_context_caching(llm_request)
         if cache_metadata:
           if cache_metadata.cache_name:

@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -24,6 +25,7 @@ from typing import Optional
 from typing import TYPE_CHECKING
 
 from google.genai import types
+from opentelemetry.trace import Span
 
 from ..utils.feature_decorator import experimental
 from .cache_metadata import CacheMetadata
@@ -45,13 +47,15 @@ class GeminiContextCacheManager:
   cache compatibility and implements efficient caching strategies.
   """
 
-  def __init__(self, genai_client: Client):
+  def __init__(self, genai_client: Client, disable_telemetry: bool = False):
     """Initialize cache manager with shared client.
 
     Args:
         genai_client: The GenAI client to use for cache operations.
+        disable_telemetry: A bool to flag whether or not telemetry should be disabled.
     """
     self.genai_client = genai_client
+    self.disable_telemetry = disable_telemetry
 
   async def handle_context_caching(
       self, llm_request: LlmRequest
@@ -356,9 +360,14 @@ class GeminiContextCacheManager:
     Returns:
         Cache metadata with precise creation timestamp
     """
-    from ..telemetry.tracing import tracer
 
-    with tracer.start_as_current_span("create_cache") as span:
+    span_context = contextlib.nullcontext()
+    if not self.disable_telemetry:
+      from ..telemetry.tracing import tracer
+
+      span_context = tracer.start_as_current_span("create_cache")
+
+    with span_context as span:
       # Prepare cache contents (first N contents + system instruction + tools)
       cache_contents = llm_request.contents[:cache_contents_count]
 
@@ -386,9 +395,10 @@ class GeminiContextCacheManager:
       if llm_request.config and llm_request.config.tool_config:
         cache_config.tool_config = llm_request.config.tool_config
 
-      span.set_attribute("cache_contents_count", cache_contents_count)
-      span.set_attribute("model", llm_request.model)
-      span.set_attribute("ttl_seconds", llm_request.cache_config.ttl_seconds)
+      if span is not None:
+        span.set_attribute("cache_contents_count", cache_contents_count)
+        span.set_attribute("model", llm_request.model)
+        span.set_attribute("ttl_seconds", llm_request.cache_config.ttl_seconds)
 
       logger.debug(
           "Creating cache with model %s and config: %s",
@@ -403,7 +413,8 @@ class GeminiContextCacheManager:
       created_at = time.time()
       logger.info("Cache created successfully: %s", cached_content.name)
 
-      span.set_attribute("cache_name", cached_content.name)
+      if span is not None:
+        span.set_attribute("cache_name", cached_content.name)
 
       # Return complete cache metadata with precise timing
       return CacheMetadata(
