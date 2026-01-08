@@ -88,6 +88,9 @@ class StorageSession(Base):
   state: Mapped[MutableDict[str, Any]] = mapped_column(
       MutableDict.as_mutable(DynamicJSON), default={}
   )
+  title: Mapped[Optional[str]] = mapped_column(
+      String(DEFAULT_MAX_VARCHAR_LENGTH), nullable=True
+  )
 
   create_time: Mapped[datetime] = mapped_column(
       PreciseTimestamp, default=func.now()
@@ -139,6 +142,7 @@ class StorageSession(Base):
         state=state,
         events=events,
         last_update_time=self.update_timestamp_tz,
+        title=self.title,
     )
 
 

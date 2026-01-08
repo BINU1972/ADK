@@ -132,6 +132,43 @@ async def test_create_and_list_sessions(session_service):
 
 
 @pytest.mark.asyncio
+async def test_session_title(session_service):
+  app_name = 'my_app'
+  user_id = 'test_user'
+
+  session = await session_service.create_session(
+      app_name=app_name, user_id=user_id, title='Test Title'
+  )
+  assert session.title == 'Test Title'
+
+  got_session = await session_service.get_session(
+      app_name=app_name, user_id=user_id, session_id=session.id
+  )
+  assert got_session.title == 'Test Title'
+
+  await session_service.update_session_title(
+      app_name=app_name,
+      user_id=user_id,
+      session_id=session.id,
+      title='New Title',
+  )
+
+  updated_session = await session_service.get_session(
+      app_name=app_name, user_id=user_id, session_id=session.id
+  )
+  assert updated_session.title == 'New Title'
+
+  await session_service.update_session_title(
+      app_name=app_name, user_id=user_id, session_id=session.id, title=None
+  )
+
+  cleared_session = await session_service.get_session(
+      app_name=app_name, user_id=user_id, session_id=session.id
+  )
+  assert cleared_session.title is None
+
+
+@pytest.mark.asyncio
 async def test_list_sessions_all_users(session_service):
   app_name = 'my_app'
   user_id_1 = 'user1'
@@ -462,27 +499,7 @@ async def test_session_last_update_time_updates_on_event(session_service):
   assert refreshed_session.last_update_time > original_update_time
 
 
-@pytest.mark.asyncio
-async def test_get_session_with_config(session_service):
-  app_name = 'my_app'
-  user_id = 'user'
 
-  session = await session_service.create_session(
-      app_name=app_name, user_id=user_id
-  )
-  original_update_time = session.last_update_time
-
-  event = Event(invocation_id='invocation', author='user')
-  await session_service.append_event(session=session, event=event)
-
-  assert session.last_update_time >= event.timestamp
-
-  refreshed_session = await session_service.get_session(
-      app_name=app_name, user_id=user_id, session_id=session.id
-  )
-  assert refreshed_session is not None
-  assert refreshed_session.last_update_time >= event.timestamp
-  assert refreshed_session.last_update_time > original_update_time
 
 
 @pytest.mark.asyncio
