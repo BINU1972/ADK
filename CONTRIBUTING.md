@@ -177,7 +177,7 @@ part before or alongside your code PR.
 5.  **Run unit tests:**
 
     ```shell
-    pytest ./tests/unittests
+    uv run pytest ./tests/unittests
     ```
 
     NOTE: for accurate repro of test failure, only include `test`, `eval` and
@@ -185,15 +185,15 @@ part before or alongside your code PR.
 
     ```shell
     uv sync --extra test --extra eval --extra a2a
-    pytest ./tests/unittests
+    uv run pytest ./tests/unittests
     ```
 
 6.  **Auto-format the code:**
 
-    **NOTE**: We use `isort` and `pyink` for styles. Use the included
-    autoformat.sh to auto-format.
+    **NOTE**: We use `isort` and `pyink` for styles. The command below installs these tools.
 
     ```shell
+    uv sync --extra dev
     ./autoformat.sh
     ```
 
