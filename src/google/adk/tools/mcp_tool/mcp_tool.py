@@ -41,6 +41,7 @@ from ..base_authenticated_tool import BaseAuthenticatedTool
 from ..tool_context import ToolContext
 from .mcp_session_manager import MCPSessionManager
 from .mcp_session_manager import retry_on_errors
+from .types import HeaderProvider
 
 logger = logging.getLogger("google_adk." + __name__)
 
@@ -63,9 +64,7 @@ class McpTool(BaseAuthenticatedTool):
       auth_scheme: Optional[AuthScheme] = None,
       auth_credential: Optional[AuthCredential] = None,
       require_confirmation: Union[bool, Callable[..., bool]] = False,
-      header_provider: Optional[
-          Callable[[ReadonlyContext], Dict[str, str]]
-      ] = None,
+      header_provider: Optional[HeaderProvider] = None,
   ):
     """Initializes an McpTool.
 
@@ -81,6 +80,8 @@ class McpTool(BaseAuthenticatedTool):
           or a callable that takes the function's arguments and returns a
           boolean. If the callable returns True, the tool will require
           confirmation from the user.
+        header_provider: A callable that takes a ReadonlyContext and returns a
+          dictionary of headers to be used for the MCP session.
 
     Raises:
         ValueError: If mcp_tool or mcp_session_manager is None.

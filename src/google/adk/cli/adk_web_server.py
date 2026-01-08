@@ -205,6 +205,7 @@ class RunAgentRequest(common.BaseModel):
   new_message: types.Content
   streaming: bool = False
   state_delta: Optional[dict[str, Any]] = None
+  request_state: Optional[dict[str, Any]] = None
   # for resume long running functions
   invocation_id: Optional[str] = None
 
@@ -1497,6 +1498,7 @@ class AdkWebServer:
               session_id=req.session_id,
               new_message=req.new_message,
               state_delta=req.state_delta,
+              request_state=req.request_state,
           )
       ) as agen:
         events = [event async for event in agen]
@@ -1526,6 +1528,7 @@ class AdkWebServer:
                   session_id=req.session_id,
                   new_message=req.new_message,
                   state_delta=req.state_delta,
+                  request_state=req.request_state,
                   run_config=RunConfig(streaming_mode=stream_mode),
                   invocation_id=req.invocation_id,
               )
